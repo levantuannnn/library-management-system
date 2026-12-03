@@ -1,0 +1,68 @@
+# ============================================================
+# Library Management System — Dockerfile.render
+# Chi dung cho deploy Render Free (xem docs/RENDER_DEPLOY.md).
+# KHONG sua Dockerfile goc (dung cho docker-compose / VPS).
+#
+# Khac biet so voi Dockerfile goc:
+# - JAVA_OPTS mac dinh -Xms128m -Xmx256m (vua gioi han 512 MB cua
+#   Render Free; Dockerfile goc dung -Xms256m -Xmx512m).
+# - Tomcat lang nghe cong $PORT do Render cap qua entrypoint
+#   docker/render-entrypoint.sh (mac dinh 8080 neu khong co $PORT).
+# - Healthcheck dung $PORT thay vi 8080 co dinh.
+# - Khong co DB trong image: DB lay tu TiDB Cloud qua bien moi truong
+#   (DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD/DB_USE_SSL=true).
+#   Khong hardcode host/password, khong chua secret trong image.
+# ============================================================
+
+# ---- Stage 1: build WAR ----
+FROM maven:3.9.6-eclipse-temurin-17 AS build
+WORKDIR /app
+
+COPY pom.xml .
+RUN mvn -B dependency:go-offline -DskipTests || true
+
+COPY src ./src
+RUN mvn -B -DskipTests package
+
+# ---- Stage 2: runtime ----
+FROM tomcat:10.1-jdk17-temurin
+
+LABEL maintainer="Library Management System"
+LABEL description="He thong Quan ly Thu vien — Java 17 / Tomcat 10.1 / Render Free + TiDB Cloud"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/local/tomcat/webapps/*
+
+COPY --from=build /app/target/library-management-system.war \
+    /usr/local/tomcat/webapps/library-management-system.war
+
+COPY docker/render-entrypoint.sh /usr/local/bin/render-entrypoint.sh
+
+# Image tomcat:10.1-jdk17-temurin KHÔNG có sẵn user tomcat
+# (xem ghi chú ở Dockerfile gốc) — tạo user/group trước khi chown.
+RUN if ! getent group tomcat >/dev/null; then groupadd -r tomcat; fi \
+    && if ! id -u tomcat >/dev/null 2>&1; then useradd -r -g tomcat -d /usr/local/tomcat -s /usr/sbin/nologin tomcat; fi \
+    && chown -R tomcat:tomcat /usr/local/tomcat \
+    && chmod -R 750 /usr/local/tomcat \
+    && chmod +x /usr/local/bin/render-entrypoint.sh
+
+USER tomcat
+
+# Mac dinh Render Free (512 MB). Render co the ghi de qua env JAVA_OPTS
+# trong render.yaml / dashboard.
+ENV DB_HOST="" \
+    DB_PORT=4000 \
+    DB_NAME=library_db \
+    DB_USE_SSL=true \
+    JAVA_OPTS="-Xms128m -Xmx256m"
+
+EXPOSE 8080
+
+# $PORT duoc mo rong luc chay (shell form): Render cap $PORT, local
+# mac dinh 8080. Trang goc redirect ve /login (302) van tinh la song.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD curl -fsS http://localhost:${PORT:-8080}/library-management-system/ || exit 1
+
+ENTRYPOINT ["/usr/local/bin/render-entrypoint.sh"]

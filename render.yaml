@@ -1,0 +1,41 @@
+# ============================================================
+# Render Blueprint — Library Management System (Free)
+# Deploy: Render dashboard -> New -> Blueprint -> chon repo nay,
+# hoac New Web Service -> chon repo -> Runtime: Docker.
+# Xem huong dan tung buoc: docs/RENDER_DEPLOY.md
+#
+# QUAN TRONG — DATABASE:
+# DB lay tu TiDB Cloud (MySQL-compatible, Starter, khong can the),
+# KHONG dung Postgres cua Render (Postgres free het han sau 30 ngay
+# va se xoa du lieu). Tao cluster TiDB + import DB TRUOC (xem
+# docs/RENDER_DEPLOY.md muc 1-2), roi moi dien cac bien DB_* duoi day.
+# Cac bien co sync: false phai dien TAY tren Render dashboard
+# (Render khong commit secret vao repo).
+# ============================================================
+
+services:
+  - type: web
+    name: library-management-system
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    healthCheckPath: /library-management-system/
+    envVars:
+      # --- TiDB Cloud (dien gia tri that tren dashboard) ---
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "4000"
+      - key: DB_NAME
+        value: library_db
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # --- Bat buoc TLS khi noi TiDB Cloud ---
+      - key: DB_USE_SSL
+        value: "true"
+      # --- Heap vua gioi han 512 MB cua Render Free ---
+      - key: JAVA_OPTS
+        value: "-Xms128m -Xmx256m"

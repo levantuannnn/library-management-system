@@ -1,0 +1,15 @@
+# .dockerignore — không đưa vào Docker build context (ảnh nhẹ hơn,
+# tránh lọt secret/log vào image).
+target/
+.git/
+.github/
+.idea/
+.vscode/
+*.iml
+.env
+.env.local
+backups/
+*.log
+.DS_Store
+Thumbs.db
+node_modules/

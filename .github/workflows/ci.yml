@@ -1,0 +1,51 @@
+# ============================================================
+# CI — Library Management System
+# Chạy trên mọi push / pull request vào main.
+# Chỉ: test + đóng gói WAR + build Docker image (KHÔNG push image,
+# KHÔNG deploy production — deploy làm tay theo docs/DEPLOYMENT.md
+# sau khi user phê duyệt máy đích).
+# ============================================================
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    name: Test + Package + Docker build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      - name: Run tests (mvn test)
+        run: mvn -B test
+        # Integration test DAO (BookDaoTest, BorrowDaoTest, UserDaoTest) cần
+        # MySQL test qua env TEST_DB_*; CI này chưa cấp DB nên các test đó
+        # sẽ tự SKIP (assumeTrue trong DatabaseTestSupport), còn unit test
+        # (util/validation/service) chạy đầy đủ. Khi có MySQL service trong
+        # CI, đặt TEST_DB_* + DB_* rồi bỏ ghi chú này.
+
+      - name: Package WAR (skip test lần 2)
+        run: mvn -B -DskipTests package
+
+      - name: Build Docker image (không push)
+        run: docker build -t library-management-system:ci .
+
+      - name: Upload WAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-management-system-war
+          path: target/library-management-system.war
+          if-no-files-found: error

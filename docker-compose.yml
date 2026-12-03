@@ -1,0 +1,106 @@
+# ============================================================
+# Library Management System — docker-compose.yml
+# Chạy local:  cp .env.example .env  (rồi đổi mật khẩu)  &&  docker compose up -d --build
+# Dừng:        docker compose down        (giữ data — volume db_data không bị xóa)
+# Dừng + xóa:  docker compose down -v     (XÓA HẾT dữ liệu DB — chỉ dùng khi muốn làm lại từ đầu)
+#
+# LƯU Ý:
+# - Port 3306 của MySQL KHÔNG public ra ngoài — chỉ app (cùng mạng compose)
+#   mới kết nối được tới db:3306. Muốn truy vấn DB từ máy host thì dùng
+#   `docker compose exec db mysql -u root -p ...` (xem scripts/).
+# - schema.sql + seed.sql chỉ chạy lần đầu khi volume db_data còn trống.
+#   Muốn nạp lại seed sau khi DB đã có dữ liệu: xem docs/DEPLOYMENT.md
+#   (chạy tay bằng mysql, hoặc down -v rồi up lại).
+# - Service `proxy` (Caddy) chỉ chạy khi có domain: đặt DOMAIN trong .env
+#   rồi chạy `docker compose --profile proxy up -d`. Không có domain thì
+#   không bật profile này — truy cập trực tiếp http://localhost:8080.
+# ============================================================
+
+services:
+  app:
+    build: .
+    container_name: library-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-library_db}
+      DB_USER: ${DB_USER:-library_app}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD chua duoc dat trong .env}
+      JAVA_OPTS: "-Xms256m -Xmx512m"
+    ports:
+      # Public 8080 để dev local truy cập trực tiếp. Khi chạy production
+      # sau Caddy thì có thể bỏ mục ports này (chỉ Caddy mới cần tới app:8080).
+      - "${APP_PORT:-8080}:8080"
+    networks:
+      - library-net
+
+  db:
+    image: mysql:8.0
+    container_name: library-db
+    restart: unless-stopped
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    env_file:
+      - .env
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-library_db}
+      MYSQL_USER: ${DB_USER:-library_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD chua duoc dat trong .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD chua duoc dat trong .env}
+    volumes:
+      # Data bền vững: down/up không mất dữ liệu.
+      - db_data:/var/lib/mysql
+      # Init scripts — chỉ chạy khi volume db_data trống (lần up đầu tiên).
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/seed.sql:/docker-entrypoint-initdb.d/02-seed.sql:ro
+    # KHÔNG có mục ports: MySQL chỉ expose nội bộ trong mạng compose.
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - library-net
+
+  # Reverse proxy + HTTPS tự động (Let's Encrypt) — CHỈ khi có domain.
+  # Bật bằng:  docker compose --profile proxy up -d
+  # (DOMAIN phải được đặt trong .env, vd DOMAIN=thuvien.example.com)
+  proxy:
+    image: caddy:2-alpine
+    container_name: library-proxy
+    restart: unless-stopped
+    profiles:
+      - proxy
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    # Caddy reverse-proxy: tự xin chứng chỉ Let's Encrypt cho ${DOMAIN}.
+    # Khi DOMAIN trống, Caddy chạy với localhost (chỉ dùng để test local).
+    command: reverse-proxy --from "${DOMAIN:-localhost}" --to app:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - library-net
+
+volumes:
+  db_data:
+    name: library-db-data
+  caddy_data:
+    name: library-caddy-data
+  caddy_config:
+    name: library-caddy-config
+
+networks:
+  library-net:
+    name: library-net
